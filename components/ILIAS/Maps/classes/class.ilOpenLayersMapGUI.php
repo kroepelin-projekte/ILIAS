@@ -134,7 +134,12 @@ class ilOpenLayersMapGUI extends ilMapGUI
 
         $html_tpl->setVariable("MAP_ID", $this->getMapId());
         $html_tpl->setVariable("WIDTH", $this->getWidth());
-        $html_tpl->setVariable("HEIGHT", $this->getHeight());
+        if (str_ends_with(trim($this->getHeight()), "%")) {
+            $html_tpl->setVariable("WRAPPER_STYLE", " height: 100%; display: flex; flex-direction: column;");
+            $html_tpl->setVariable("MAP_HEIGHT_STYLE", "flex: 1 1 auto; min-height: 0;");
+        } else {
+            $html_tpl->setVariable("MAP_HEIGHT_STYLE", "height: " . $this->getHeight() . ";");
+        }
 
         $js_tpl->setVariable("MAP_ID", $this->getMapId());
         $js_tpl->setVariable("LAT", $this->getLatitude());
