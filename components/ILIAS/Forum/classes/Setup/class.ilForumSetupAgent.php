@@ -18,13 +18,12 @@
 
 declare(strict_types=1);
 
+use ILIAS\Forum\Setup\Database\V10\RecalculateThreadAndPostCountersHotfix;
 use ILIAS\Setup;
 use ILIAS\Refinery;
 
 class ilForumSetupAgent implements Setup\Agent
 {
-    use Setup\Agent\HasNoNamedObjective;
-
     public function hasConfig(): bool
     {
         return false;
@@ -56,7 +55,11 @@ class ilForumSetupAgent implements Setup\Agent
             ),
             new ilDatabaseUpdateStepsExecutedObjective(
                 new ilForumDatabaseUpdateSteps10()
-            )
+            ),
+            new ilForumNotificationSubscriptionsRepairedObjective(),
+            new ilDatabaseUpdateStepsExecutedObjective(
+                new RecalculateThreadAndPostCountersHotfix()
+            ),
         );
     }
 
@@ -72,12 +75,23 @@ class ilForumSetupAgent implements Setup\Agent
             true,
             new ilDatabaseUpdateStepsMetricsCollectedObjective($storage, new ilForumDatabaseUpdateSteps()),
             new ilDatabaseUpdateStepsMetricsCollectedObjective($storage, new ilForumDatabaseUpdateSteps9()),
-            new ilDatabaseUpdateStepsMetricsCollectedObjective($storage, new ilForumDatabaseUpdateSteps10())
+            new ilDatabaseUpdateStepsMetricsCollectedObjective($storage, new ilForumDatabaseUpdateSteps10()),
+            new ilDatabaseUpdateStepsMetricsCollectedObjective($storage, new RecalculateThreadAndPostCountersHotfix()),
         );
     }
 
     public function getMigrations(): array
     {
         return [];
+    }
+
+    public function getNamedObjectives(?Setup\Config $config = null): array
+    {
+        return [
+            'repairNotificationSubscriptions' => new Setup\ObjectiveConstructor(
+                'Create missing forced notification subscriptions of forums notifying all participants',
+                static fn(): Setup\Objective => new ilForumNotificationSubscriptionsRepairedObjective()
+            )
+        ];
     }
 }
