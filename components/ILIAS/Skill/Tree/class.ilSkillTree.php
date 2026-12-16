@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /**
  * This file is part of ILIAS, a powerful learning management system
  * published by ILIAS open source e-Learning e.V.
@@ -16,8 +14,9 @@ declare(strict_types=1);
  * https://www.ilias.de
  * https://github.com/ILIAS-eLearning
  *
- ********************************************************************
- */
+ *********************************************************************/
+
+declare(strict_types=1);
 
 /**
  * Skill tree
@@ -33,6 +32,16 @@ class ilSkillTree extends ilTree
         parent::__construct($a_tree_id);
         $this->setTreeTablePK("skl_tree_id");
         $this->setTableNames('skl_tree', 'skl_tree_node');
+    }
+
+    public function insertNode(
+        int $a_node_id,
+        int $a_parent_id,
+        int $a_pos = self::POS_LAST_NODE,
+        bool $a_reset_deletion_date = false
+    ): void {
+        parent::insertNode($a_node_id, $a_parent_id, $a_pos, $a_reset_deletion_date);
+        unset($this->by_type_data[$this->getTreeId()]);
     }
 
     /**

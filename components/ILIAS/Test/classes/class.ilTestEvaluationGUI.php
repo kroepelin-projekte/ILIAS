@@ -135,20 +135,28 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
         );
 
         $selected_active_ids = $this->filterSelectedActiveIdsByAccess(
-            explode(',', $this->testrequest->strVal('active_ids'))
+            array_map(
+                'intval',
+                explode(
+                    ',',
+                    $this->testrequest->strVal('active_ids')
+                )
+            )
+        );
+        $users_by_active_id = iterator_to_array(
+            $this->participant_repository->getUsersByActiveIds(
+                $this->object->getTestId(),
+                $selected_active_ids
+            )
         );
         $results_panel = $this->ui_factory->panel()->report(
             $this->lng->txt('tst_results'),
             array_map(
-                function (string $v): SubPanel {
-                    $value = (int) $v;
+                function (int $value) use ($users_by_active_id): SubPanel {
                     $attempt_id = ilObjTest::_getResultPass($value);
                     $components = $this->buildAttemptComponents($value, $attempt_id, false, true);
                     return $this->ui_factory->panel()->sub(
-                        $this->buildResultsTitle(
-                            ilObjUser::_lookupFullname($this->object->_getUserIdFromActiveId($value)),
-                            $attempt_id
-                        ),
+                        $this->buildResultsTitle($value, $attempt_id, $users_by_active_id),
                         $components
                     );
                 },
@@ -209,10 +217,7 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
         }
 
         $results_panel = $this->ui_factory->panel()->report(
-            $this->buildResultsTitle(
-                ilObjUser::_lookupFullname($this->object->_getUserIdFromActiveId($current_active_id)),
-                $attempt_id
-            ),
+            $this->buildResultsTitle($current_active_id, $attempt_id),
             $this->buildAttemptComponents($current_active_id, $attempt_id, true, false)
         );
 
@@ -247,20 +252,26 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
 
     public function outUserPassDetails(): void
     {
-        $this->tabs->clearSubTabs();
-        $this->tabs->setBackTarget($this->lng->txt('tst_results_back_overview'), $this->ctrl->getLinkTarget($this));
+        if (!$this->object->getShowPassDetails()) {
+            $this->ctrl->redirect($this);
+            return;
+        }
 
         $test_session = $this->test_session_factory->getSession();
 
-        if (!$this->object->getShowPassDetails()) {
-            $this->ctrl->redirectByClass([ilRepositoryGUI::class, ilObjTestGUI::class, ilInfoScreenGUI::class]);
+        $this->ctrl->saveParameter($this, 'pass');
+        $pass = $this->testrequest->int('pass');
+
+        if (!$this->object->canViewPassResults($test_session, $pass)) {
+            $this->ctrl->redirect($this);
+            return;
         }
+
+        $this->tabs->clearSubTabs();
+        $this->tabs->setBackTarget($this->lng->txt('tst_results_back_overview'), $this->ctrl->getLinkTarget($this));
 
         $active_id = $test_session->getActiveId();
         $user_id = $test_session->getUserId();
-
-        $this->ctrl->saveParameter($this, 'pass');
-        $pass = $this->testrequest->int('pass');
 
         $test_result_header_label_builder = new ResultsTitlesBuilder($this->lng, $this->obj_cache);
 
@@ -355,7 +366,7 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
                 true
             ),
             $settings,
-            $this->buildResultsTitle($this->user->getFullname(), $pass),
+            $this->buildResultsTitle($active_id, $pass),
             false
         );
 
@@ -582,20 +593,35 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
         $pdfAction->downloadPdf($this->user->getId(), $this->object->getId());
     }
 
+    private function canDeletePassForActiveId(int $active_id): bool
+    {
+        $test_session = $this->test_session_factory->getSession();
+        return
+            $active_id >= 1
+            && $active_id === $test_session->getActiveId()
+            && $test_session->getTestId() === $this->object->getTestId();
+    }
+
     public function confirmDeletePass()
     {
-        if ($this->testrequest->isset('context') && strlen($this->testrequest->raw('context'))) {
-            $context = $this->testrequest->raw('context');
-        } else {
+        $context = $this->testrequest->strVal('context');
+        if ($context === '') {
             $context = ilTestPassDeletionConfirmationGUI::CONTEXT_PASS_OVERVIEW;
         }
 
         if (!$this->object->isPassDeletionAllowed()) {
             $this->redirectToPassDeletionContext($context);
+            return;
+        }
+
+        $active_id = $this->testrequest->int('active_id');
+        if (!$this->canDeletePassForActiveId($active_id)) {
+            ilObjTestGUI::accessViolationRedirect();
+            return;
         }
 
         $confirm = new ilTestPassDeletionConfirmationGUI($this->ctrl, $this->lng, $this);
-        $confirm->build($this->testrequest->getActiveId('active_id'), $this->testrequest->int('pass'), $context);
+        $confirm->build($active_id, $this->testrequest->int('pass'), $context);
 
         $this->tpl->setContent($this->ctrl->getHTML($confirm));
     }
@@ -620,23 +646,34 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
 
     public function performDeletePass(): void
     {
-        $context = $this->testrequest->strVal('context') ?? ilTestPassDeletionConfirmationGUI::CONTEXT_PASS_OVERVIEW;
+        $context = $this->testrequest->strVal('context');
+        if ($context === '') {
+            $context = ilTestPassDeletionConfirmationGUI::CONTEXT_PASS_OVERVIEW;
+        }
         $active_fi = $this->testrequest->int('active_id');
         $pass = $this->testrequest->int('pass');
 
         if (!$this->object->isPassDeletionAllowed()) {
             $this->redirectToPassDeletionContext($context);
+            return;
         }
 
-        $ilDB = $this->db;
-
-        if ($active_fi === 0 || !$this->testrequest->isset('pass')) {
+        if ($active_fi < 1 || !$this->testrequest->isset('pass') || $pass < 0) {
             $this->ctrl->redirect($this, 'outUserResultsOverview');
+            return;
+        }
+
+        if (!$this->canDeletePassForActiveId($active_fi)) {
+            ilObjTestGUI::accessViolationRedirect();
+            return;
         }
 
         if ($pass === ilObjTest::_getResultPass($active_fi)) {
             $this->ctrl->redirect($this, 'outUserResultsOverview');
+            return;
         }
+
+        $ilDB = $this->db;
 
         // Get information
         $result = $ilDB->query("
@@ -841,7 +878,7 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
         $this->http->close();
     }
 
-    protected function buildResultsTitle(string $fullname, int $pass): string
+    protected function buildResultsTitle(int $active_id, int $pass, array $users_by_active_id = []): string
     {
         if ($this->object->getAnonymity()) {
             return sprintf(
@@ -849,10 +886,16 @@ class ilTestEvaluationGUI extends ilTestServiceGUI
                 $pass + 1
             );
         }
+
+        $user = $users_by_active_id[$active_id]
+            ?? iterator_to_array(
+                $this->participant_repository->getUsersByActiveIds($this->object->getTestId(), [$active_id])
+            )[$active_id] ?? null;
+
         return sprintf(
             $this->lng->txt('tst_result_user_name_pass'),
             $pass + 1,
-            $fullname
+            $user?->getDisplayName($this->lng) ?? ''
         );
     }
 
